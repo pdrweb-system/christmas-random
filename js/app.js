@@ -14,7 +14,7 @@
 
   const state = {
     students: [], words: [],
-    absent: new Set(),
+    absent: new Set(), picked: new Set(), groups: [], groupNames: [],
     cls: "", size: 4,
     cat: "", used: new Set(), history: [],
     busy: false
@@ -57,7 +57,7 @@
     state.cat = "";
     $("dataStatus").textContent = `${label} · นักเรียน ${students.length} · คำศัพท์ ${words.length}`;
     $("dataStatus").title = $("dataStatus").textContent;
-    renderRoster(); updatePreview(); renderHistory(); updateRemain(); resetGroupStage();
+    renderHistory(); updateRemain(); resetGroupStage();
   }
 
   async function loadSheet(url, sName, wName, { silent } = {}) {
@@ -102,9 +102,18 @@
     });
   });
 
-  /* ======================= GROUPS ======================= */
+  /* ======================= GROUPS (draw ONE group of N students) ======================= */
   function presentStudents() {
-    return state.students.filter((s, i) => (!state.cls || s.cls === state.cls) && !state.absent.has(i));
+    return state.students
+      .map((s, i) => ({ ...s, i }))
+      .filter((s) => (!state.cls || s.cls === state.cls) && !state.absent.has(s.i));
+  }
+  function groupPool() {
+    const present = presentStudents();
+    return $("noRepeatStudents").checked ? present.filter((s) => !state.picked.has(s.i)) : present;
+  }
+  function chipLabel(s, i) {
+    return `${s.name}${state.absent.has(i) ? " (ขาด)" : state.picked.has(i) ? " (ได้กลุ่มแล้ว)" : ""}`;
   }
   function renderRoster() {
     const ul = $("studentChips"); ul.innerHTML = "";
@@ -113,34 +122,32 @@
       const li = document.createElement("li");
       const b = document.createElement("button");
       b.type = "button"; b.className = "chip"; b.textContent = s.name;
-      b.setAttribute("aria-pressed", state.absent.has(i));
-      b.setAttribute("aria-label", `${s.name}${state.absent.has(i) ? " (ขาด)" : ""}`);
+      const sync = () => {
+        b.setAttribute("aria-pressed", state.absent.has(i));
+        b.classList.toggle("picked", state.picked.has(i) && !state.absent.has(i));
+        b.setAttribute("aria-label", chipLabel(s, i));
+      };
+      sync();
       b.addEventListener("click", () => {
         state.absent.has(i) ? state.absent.delete(i) : state.absent.add(i);
-        b.setAttribute("aria-pressed", state.absent.has(i));
-        b.setAttribute("aria-label", `${s.name}${state.absent.has(i) ? " (ขาด)" : ""}`);
-        updatePreview();
+        sync(); updatePreview();
       });
       li.appendChild(b); ul.appendChild(li);
     });
   }
 
-  /* group count = round(N / size) -> balanced groups whose sizes stay close to the chosen size */
-  function planGroups(n, size) {
-    if (n === 0) return [];
-    const count = Math.max(1, Math.min(n, Math.round(n / size)));
-    const base = Math.floor(n / count), extra = n % count;
-    return Array.from({ length: count }, (_, i) => base + (i < extra ? 1 : 0));
-  }
   function updatePreview() {
-    const n = presentStudents().length;
-    $("presentCount").textContent = n;
-    const plan = planGroups(n, state.size);
-    const el = $("groupPreview");
-    if (!n) { el.innerHTML = "ยังไม่มีรายชื่อนักเรียน"; $("groupBtn").disabled = true; return; }
-    $("groupBtn").disabled = false;
-    const min = Math.min(...plan), max = Math.max(...plan);
-    el.innerHTML = `นักเรียน <strong>${n}</strong> คน &rarr; ได้ <strong>${plan.length}</strong> กลุ่ม<br>กลุ่มละ <strong>${min === max ? min : `${min}-${max}`}</strong> คน`;
+    const present = presentStudents().length;
+    const left = groupPool().length;
+    $("presentCount").textContent = present;
+    const el = $("groupPreview"), btn = $("groupBtn");
+    btn.disabled = state.busy || present === 0;
+    if (!present) { el.innerHTML = "ยังไม่มีรายชื่อนักเรียน"; return; }
+    if (!left) { el.innerHTML = `ทุกคนได้กลุ่มครบแล้ว!<br>กดสุ่มอีกครั้งเพื่อเริ่มรอบใหม่`; return; }
+    const k = Math.min(state.size, left);
+    el.innerHTML = k < state.size
+      ? `เหลือนักเรียน <strong>${left}</strong> คน<br>จะได้กลุ่มสุดท้าย <strong>${k}</strong> คน`
+      : `จะสุ่ม <strong>${k}</strong> คน<br>จากนักเรียนที่ยังเหลือ <strong>${left}</strong> คน`;
   }
   function setSize(v, bump = true) {
     state.size = Math.max(3, Math.min(10, v));
@@ -156,64 +163,77 @@
   $("sizePlus").addEventListener("click", () => setSize(state.size + 1));
   $("sizeRange").addEventListener("input", (e) => setSize(+e.target.value));
   $("classSelect").addEventListener("change", (e) => { state.cls = e.target.value; renderRoster(); updatePreview(); });
+  $("noRepeatStudents").addEventListener("change", updatePreview);
 
   function resetGroupStage() {
-    $("groupEmpty").hidden = false; $("shuffleShow").hidden = true; $("groupsHead").hidden = true;
-    $("groupsGrid").innerHTML = "";
+    state.picked.clear(); state.groups = []; state.groupNames = shuffle(GROUP_NAMES);
+    $("groupEmpty").hidden = false; $("shuffleShow").hidden = true;
+    $("currentGroup").innerHTML = ""; $("groupsGrid").innerHTML = ""; $("pastGroups").hidden = true;
+    renderRoster(); updatePreview();
   }
 
-  let lastGroups = [];
-  async function makeGroups() {
+  function groupCard(g, num, big) {
+    return `<div class="group-head"><span class="gicon" aria-hidden="true"><svg><use href="#${g.icon}"/></svg></span>
+      <span>${esc(g.title)}</span><span class="gnum">${big ? `กลุ่มที่ ${num} · ` : ""}${g.members.length} คน</span></div>
+      <ul>${g.members.map((m, mi) => `<li style="animation-delay:${200 + mi * 110}ms"><span class="dot" aria-hidden="true">${mi + 1}</span>${esc(m)}</li>`).join("")}</ul>`;
+  }
+
+  async function drawGroup() {
     if (state.busy) return;
-    const people = presentStudents();
-    if (!people.length) return;
+    if (!presentStudents().length) return;
+    if (!groupPool().length) { state.picked.clear(); renderRoster(); toast("ทุกคนได้กลุ่มครบแล้ว เริ่มรอบใหม่!"); }
+    const pool = groupPool();
     state.busy = true; $("groupBtn").disabled = true;
 
     // 1) suspense: flickering names
-    $("groupEmpty").hidden = true; $("groupsHead").hidden = true; $("groupsGrid").innerHTML = "";
+    $("groupEmpty").hidden = true; $("currentGroup").innerHTML = "";
     $("shuffleShow").hidden = false;
     const nameEl = $("shuffleName");
     if (!reduceMotion.matches) {
       const t0 = performance.now(); let delay = 50;
       while (performance.now() - t0 < 1800) {
-        nameEl.textContent = people[rand(people.length)].name;
+        nameEl.textContent = pool[rand(pool.length)].name;
         sound.tick();
         await wait(delay); delay = Math.min(delay * 1.08, 160);
       }
     }
     $("shuffleShow").hidden = true;
 
-    // 2) build balanced groups
-    const mixed = shuffle(people), plan = planGroups(mixed.length, state.size);
-    const names = shuffle(GROUP_NAMES);
-    let k = 0;
-    lastGroups = plan.map((sz, gi) => ({
-      title: `กลุ่ม${names[gi % names.length][0]}`, icon: names[gi % names.length][1], color: gi % 8,
-      members: mixed.slice(k, (k += sz)).map((s) => s.name)
-    }));
+    // 2) pick N students
+    const chosen = shuffle(pool).slice(0, Math.min(state.size, pool.length));
+    chosen.forEach((s) => state.picked.add(s.i));
+    const [title, icon] = state.groupNames[state.groups.length % state.groupNames.length];
+    const g = { title: `กลุ่ม${title}`, icon, color: state.groups.length % 8, members: chosen.map((s) => s.name) };
+    state.groups.push(g);
+    const num = state.groups.length;
 
-    // 3) reveal one by one
-    $("groupsHead").hidden = false;
-    const grid = $("groupsGrid");
-    lastGroups.forEach((g, gi) => {
-      const li = document.createElement("li");
-      li.className = `group g-${g.color}`;
-      li.innerHTML = `<div class="group-head"><span class="gicon" aria-hidden="true"><svg><use href="#${g.icon}"/></svg></span>
-        <span>${esc(g.title)}</span><span class="gnum">${g.members.length} คน</span></div>
-        <ul>${g.members.map((m, mi) => `<li style="animation-delay:${200 + mi * 90}ms"><span class="dot" aria-hidden="true">${mi + 1}</span>${esc(m)}</li>`).join("")}</ul>`;
-      li.setAttribute("aria-label", `กลุ่มที่ ${gi + 1} ${g.title}: ${g.members.join(", ")}`);
-      grid.appendChild(li);
-    });
-    const cards = [...grid.children];
-    for (const c of cards) { c.classList.add("show"); sound.bell(); await wait(260); }
+    // 3) reveal the group
+    const card = document.createElement("div");
+    card.className = `group big g-${g.color}`;
+    card.innerHTML = groupCard(g, num, true);
+    card.setAttribute("aria-label", `กลุ่มที่ ${num} ${g.title}: ${g.members.join(", ")}`);
+    $("currentGroup").appendChild(card);
+    void card.offsetWidth; card.classList.add("show");
+    sound.bell();
+
+    // 4) add to the list of drawn groups
+    const li = document.createElement("li");
+    li.className = `group g-${g.color} show`;
+    li.innerHTML = groupCard(g, num, false);
+    $("groupsGrid").prepend(li);
+    $("pastGroups").hidden = false;
+
+    renderRoster(); updatePreview();
+    await wait(300 + g.members.length * 110);
     sound.jingle(); confetti();
-    state.busy = false; $("groupBtn").disabled = false;
+    state.busy = false; updatePreview();
   }
-  $("groupBtn").addEventListener("click", makeGroups);
+  $("groupBtn").addEventListener("click", drawGroup);
+  $("resetGroupsBtn").addEventListener("click", () => { if (state.busy) return; resetGroupStage(); toast("เริ่มสุ่มกลุ่มใหม่ทั้งหมด"); });
 
   $("copyGroupsBtn").addEventListener("click", async () => {
-    const text = lastGroups.map((g, i) => `${i + 1}. ${g.title} (${g.members.length} คน)\n` + g.members.map((m, j) => `   ${j + 1}) ${m}`).join("\n")).join("\n\n");
-    try { await navigator.clipboard.writeText(text); toast("คัดลอกผลการแบ่งกลุ่มแล้ว"); }
+    const text = state.groups.map((g, i) => `${i + 1}. ${g.title} (${g.members.length} คน)\n` + g.members.map((m, j) => `   ${j + 1}) ${m}`).join("\n")).join("\n\n");
+    try { await navigator.clipboard.writeText(text); toast("คัดลอกรายชื่อกลุ่มแล้ว"); }
     catch { toast("คัดลอกไม่ได้ในเบราว์เซอร์นี้"); }
   });
 

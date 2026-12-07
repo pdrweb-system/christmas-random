@@ -81,7 +81,7 @@
     <section class="panel" id="panel-groups" role="tabpanel" aria-labelledby="tab-groups">
       <div class="layout-groups">
         <aside class="card controls">
-          <h2 class="card-title"><svg aria-hidden="true"><use href="#i-users"/></svg>ตั้งค่าการแบ่งกลุ่ม</h2>
+          <h2 class="card-title"><svg aria-hidden="true"><use href="#i-users"/></svg>ตั้งค่าการสุ่มกลุ่ม</h2>
 
           <div class="field" id="classField" hidden>
             <label for="classSelect">ห้องเรียน</label>
@@ -89,21 +89,30 @@
           </div>
 
           <div class="field">
-            <span class="label" id="sizeLabel">จำนวนคนต่อกลุ่ม</span>
+            <span class="label" id="sizeLabel">ต้องการกี่คนในกลุ่ม</span>
             <div class="stepper" role="group" aria-labelledby="sizeLabel">
               <button type="button" class="step-btn" id="sizeMinus" aria-label="ลดจำนวนคน"><svg><use href="#i-minus"/></svg></button>
               <output id="sizeValue" class="step-value" aria-live="polite">4</output>
               <button type="button" class="step-btn" id="sizePlus" aria-label="เพิ่มจำนวนคน"><svg><use href="#i-plus"/></svg></button>
             </div>
-            <input type="range" id="sizeRange" min="3" max="10" value="4" aria-label="จำนวนคนต่อกลุ่ม 3 ถึง 10 คน" />
+            <input type="range" id="sizeRange" min="3" max="10" value="4" aria-label="จำนวนคนในกลุ่ม 3 ถึง 10 คน" />
             <div class="range-ticks" aria-hidden="true"><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span><span>10</span></div>
           </div>
+
+          <label class="switch field-switch">
+            <input type="checkbox" id="noRepeatStudents" checked />
+            <span class="switch-track" aria-hidden="true"></span>
+            <span>ไม่สุ่มซ้ำคนที่ได้กลุ่มแล้ว</span>
+          </label>
 
           <p class="preview" id="groupPreview" aria-live="polite"></p>
 
           <button type="button" class="btn btn-primary btn-xl" id="groupBtn">
             <svg aria-hidden="true"><use href="#i-shuffle"/></svg>
             สุ่มกลุ่มเลย!
+          </button>
+          <button type="button" class="btn btn-ghost btn-block" id="resetGroupsBtn">
+            <svg aria-hidden="true"><use href="#i-reset"/></svg> เริ่มใหม่ทั้งหมด
           </button>
 
           <details class="roster" id="roster">
@@ -120,19 +129,23 @@
             <div class="stage-empty" id="groupEmpty">
               <div class="big-icon wobble" aria-hidden="true"><svg><use href="#i-tree"/></svg></div>
               <p class="stage-title">กดปุ่ม <strong>"สุ่มกลุ่มเลย!"</strong></p>
-              <p class="stage-sub">ซานต้าจะช่วยจับกลุ่มให้ทุกคนเอง</p>
+              <p class="stage-sub">ซานต้าจะเลือกเพื่อนมาเข้ากลุ่มให้</p>
             </div>
             <div class="shuffle-show" id="shuffleShow" hidden aria-hidden="true">
               <div class="shuffle-name" id="shuffleName"></div>
               <p class="shuffle-caption">ซานต้ากำลังจับกลุ่ม...</p>
             </div>
-            <div class="groups-head" id="groupsHead" hidden>
-              <h2 class="results-title">ผลการแบ่งกลุ่ม</h2>
-              <button type="button" class="btn btn-ghost" id="copyGroupsBtn">
+            <div class="current-group" id="currentGroup" aria-live="polite"></div>
+          </div>
+
+          <div class="card past-groups" id="pastGroups" hidden>
+            <div class="groups-head">
+              <h2 class="results-title">กลุ่มที่สุ่มแล้ว</h2>
+              <button type="button" class="btn btn-ghost btn-sm" id="copyGroupsBtn">
                 <svg aria-hidden="true"><use href="#i-copy"/></svg> คัดลอกผล
               </button>
             </div>
-            <ol class="groups-grid" id="groupsGrid" aria-live="polite"></ol>
+            <ol class="groups-grid" id="groupsGrid"></ol>
           </div>
         </div>
       </div>

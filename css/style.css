@@ -287,6 +287,25 @@ input[type="range"] { width: 100%; margin-top: 10px; accent-color: var(--color-p
 .g-6 { --g: #0f766e; --g-dark: #0a524c; }
 .g-7 { --g: #c2410c; --g-dark: #8a2e08; }
 
+/* ---------- single group draw ---------- */
+.field-switch { margin: 0 0 var(--space-4); }
+.btn-block { width: 100%; margin-top: var(--space-3); }
+.chip.picked { background: #e6f4ec; border-color: var(--color-secondary); color: var(--color-secondary-dark); }
+.chip.picked::after { content: " ✓"; }
+.current-group { display: grid; place-items: center; }
+.current-group:empty { display: none; }
+.stage { display: grid; align-content: center; }
+.group.big { width: min(100%, 720px); }
+.group.big .group-head { font-size: clamp(1.4rem, 3vw, 2rem); padding: 14px 20px; }
+.group.big .gicon { width: 56px; height: 56px; font-size: 34px; border-radius: 18px; }
+.group.big .gnum { font-size: 1rem; }
+.group.big ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); column-gap: 24px; padding: 14px 20px 20px; }
+.group.big li { font-size: clamp(1.25rem, 2.6vw, 1.7rem); padding: 10px 0; }
+.group.big li .dot { width: 40px; height: 40px; font-size: 1.1rem; }
+.past-groups { margin-top: var(--space-5); }
+.past-groups .group { opacity: 1; transform: none; animation: none; }
+.past-groups .group li { opacity: 1; animation: none; }
+
 /* ---------- words ---------- */
 .word-stage { min-height: 560px; display: flex; flex-direction: column; }
 .word-options { display: flex; flex-wrap: wrap; gap: var(--space-4); align-items: center; }
