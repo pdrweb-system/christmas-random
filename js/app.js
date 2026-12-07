@@ -1,0 +1,344 @@
+/* Christmas Random — main app */
+(function () {
+  "use strict";
+  const { SAMPLE_STUDENTS, SAMPLE_WORDS, loadFromSheet } = window.XmasData;
+  const { startSnow, confetti, sound, reduceMotion } = window.XmasFx;
+  const $ = (id) => document.getElementById(id);
+  const LS = { url: "xmas.sheetUrl", sSheet: "xmas.studentSheet", wSheet: "xmas.wordSheet", cache: "xmas.cache", size: "xmas.size" };
+
+  const GROUP_NAMES = [
+    ["ซานต้า", "i-bell"], ["เรนเดียร์", "i-star"], ["ต้นสน", "i-tree"], ["ของขวัญ", "i-gift"],
+    ["เกล็ดหิมะ", "i-snow"], ["ลูกกวาด", "i-candy"], ["ถุงเท้าแดง", "i-sock"], ["มนุษย์หิมะ", "i-snowman"],
+    ["ดาวประกาย", "i-star"], ["ระฆังทอง", "i-bell"], ["เอลฟ์จิ๋ว", "i-gift"], ["คุกกี้ขิง", "i-snowman"]
+  ];
+
+  const state = {
+    students: [], words: [],
+    absent: new Set(),
+    cls: "", size: 4,
+    cat: "", used: new Set(), history: [],
+    busy: false
+  };
+
+  /* ---------- utilities ---------- */
+  function rand(n) { // unbiased random int [0, n)
+    if (window.crypto?.getRandomValues) {
+      const buf = new Uint32Array(1), lim = Math.floor(0xffffffff / n) * n;
+      do crypto.getRandomValues(buf); while (buf[0] >= lim);
+      return buf[0] % n;
+    }
+    return Math.floor(Math.random() * n);
+  }
+  function shuffle(arr) {
+    const a = arr.slice();
+    for (let i = a.length - 1; i > 0; i--) { const j = rand(i + 1); [a[i], a[j]] = [a[j], a[i]]; }
+    return a;
+  }
+  const wait = (ms) => new Promise((r) => setTimeout(r, reduceMotion.matches ? 0 : ms));
+  function esc(s) { return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+  let toastT;
+  function toast(msg) {
+    const t = $("toast"); t.textContent = msg; t.classList.add("show");
+    clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("show"), 2600);
+  }
+
+  /* ---------- data ---------- */
+  function setData({ students, words }, label) {
+    state.students = students; state.words = words;
+    state.absent.clear(); state.used.clear(); state.history = [];
+    const classes = [...new Set(students.map((s) => s.cls).filter(Boolean))];
+    $("classField").hidden = classes.length < 2;
+    $("classSelect").innerHTML = `<option value="">ทุกห้อง</option>` + classes.map((c) => `<option>${esc(c)}</option>`).join("");
+    state.cls = classes.length === 1 ? classes[0] : "";
+    if (classes.length >= 2) $("classSelect").value = "";
+    const cats = [...new Set(words.map((w) => w.cat).filter(Boolean))];
+    $("catField").hidden = cats.length < 2;
+    $("catSelect").innerHTML = `<option value="">ทุกหมวด</option>` + cats.map((c) => `<option>${esc(c)}</option>`).join("");
+    state.cat = "";
+    $("dataStatus").textContent = `${label} · นักเรียน ${students.length} · คำศัพท์ ${words.length}`;
+    $("dataStatus").title = $("dataStatus").textContent;
+    renderRoster(); updatePreview(); renderHistory(); updateRemain(); resetGroupStage();
+  }
+
+  async function loadSheet(url, sName, wName, { silent } = {}) {
+    const btn = $("loadSheetBtn");
+    btn.disabled = true; const old = btn.innerHTML; btn.innerHTML = "กำลังโหลด...";
+    $("sheetError").textContent = "";
+    try {
+      const data = await loadFromSheet(url, sName, wName);
+      localStorage.setItem(LS.url, url); localStorage.setItem(LS.sSheet, sName); localStorage.setItem(LS.wSheet, wName);
+      localStorage.setItem(LS.cache, JSON.stringify(data));
+      setData(data, "Google Drive");
+      if (!silent) { toast(`โหลดสำเร็จ! นักเรียน ${data.students.length} คน คำศัพท์ ${data.words.length} คำ`); sound.bell(); }
+      return true;
+    } catch (e) {
+      $("sheetError").textContent = e.message;
+      if (silent) {
+        const cache = localStorage.getItem(LS.cache);
+        if (cache) { setData(JSON.parse(cache), "ข้อมูลที่บันทึกไว้"); toast("ออฟไลน์: ใช้ข้อมูลล่าสุดที่บันทึกไว้"); }
+        else setData({ students: SAMPLE_STUDENTS, words: SAMPLE_WORDS }, "ข้อมูลตัวอย่าง");
+      }
+      return false;
+    } finally { btn.disabled = false; btn.innerHTML = old; }
+  }
+
+  /* ---------- tabs ---------- */
+  const tabs = [$("tab-groups"), $("tab-words")];
+  function selectTab(tab) {
+    tabs.forEach((t) => {
+      const on = t === tab;
+      t.setAttribute("aria-selected", on); t.tabIndex = on ? 0 : -1;
+      $(t.getAttribute("aria-controls")).hidden = !on;
+    });
+    location.hash = tab.id === "tab-words" ? "words" : "groups";
+  }
+  tabs.forEach((t, i) => {
+    t.addEventListener("click", () => selectTab(t));
+    t.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+        const n = tabs[(i + (e.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length];
+        selectTab(n); n.focus();
+      }
+    });
+  });
+
+  /* ======================= GROUPS ======================= */
+  function presentStudents() {
+    return state.students.filter((s, i) => (!state.cls || s.cls === state.cls) && !state.absent.has(i));
+  }
+  function renderRoster() {
+    const ul = $("studentChips"); ul.innerHTML = "";
+    state.students.forEach((s, i) => {
+      if (state.cls && s.cls !== state.cls) return;
+      const li = document.createElement("li");
+      const b = document.createElement("button");
+      b.type = "button"; b.className = "chip"; b.textContent = s.name;
+      b.setAttribute("aria-pressed", state.absent.has(i));
+      b.setAttribute("aria-label", `${s.name}${state.absent.has(i) ? " (ขาด)" : ""}`);
+      b.addEventListener("click", () => {
+        state.absent.has(i) ? state.absent.delete(i) : state.absent.add(i);
+        b.setAttribute("aria-pressed", state.absent.has(i));
+        b.setAttribute("aria-label", `${s.name}${state.absent.has(i) ? " (ขาด)" : ""}`);
+        updatePreview();
+      });
+      li.appendChild(b); ul.appendChild(li);
+    });
+  }
+
+  /* group count = round(N / size) -> balanced groups whose sizes stay close to the chosen size */
+  function planGroups(n, size) {
+    if (n === 0) return [];
+    const count = Math.max(1, Math.min(n, Math.round(n / size)));
+    const base = Math.floor(n / count), extra = n % count;
+    return Array.from({ length: count }, (_, i) => base + (i < extra ? 1 : 0));
+  }
+  function updatePreview() {
+    const n = presentStudents().length;
+    $("presentCount").textContent = n;
+    const plan = planGroups(n, state.size);
+    const el = $("groupPreview");
+    if (!n) { el.innerHTML = "ยังไม่มีรายชื่อนักเรียน"; $("groupBtn").disabled = true; return; }
+    $("groupBtn").disabled = false;
+    const min = Math.min(...plan), max = Math.max(...plan);
+    el.innerHTML = `นักเรียน <strong>${n}</strong> คน &rarr; ได้ <strong>${plan.length}</strong> กลุ่ม<br>กลุ่มละ <strong>${min === max ? min : `${min}-${max}`}</strong> คน`;
+  }
+  function setSize(v, bump = true) {
+    state.size = Math.max(3, Math.min(10, v));
+    $("sizeValue").textContent = state.size;
+    $("sizeRange").value = state.size;
+    $("sizeMinus").disabled = state.size <= 3;
+    $("sizePlus").disabled = state.size >= 10;
+    localStorage.setItem(LS.size, state.size);
+    if (bump) { const o = $("sizeValue"); o.classList.remove("bump"); void o.offsetWidth; o.classList.add("bump"); sound.tick(); }
+    updatePreview();
+  }
+  $("sizeMinus").addEventListener("click", () => setSize(state.size - 1));
+  $("sizePlus").addEventListener("click", () => setSize(state.size + 1));
+  $("sizeRange").addEventListener("input", (e) => setSize(+e.target.value));
+  $("classSelect").addEventListener("change", (e) => { state.cls = e.target.value; renderRoster(); updatePreview(); });
+
+  function resetGroupStage() {
+    $("groupEmpty").hidden = false; $("shuffleShow").hidden = true; $("groupsHead").hidden = true;
+    $("groupsGrid").innerHTML = "";
+  }
+
+  let lastGroups = [];
+  async function makeGroups() {
+    if (state.busy) return;
+    const people = presentStudents();
+    if (!people.length) return;
+    state.busy = true; $("groupBtn").disabled = true;
+
+    // 1) suspense: flickering names
+    $("groupEmpty").hidden = true; $("groupsHead").hidden = true; $("groupsGrid").innerHTML = "";
+    $("shuffleShow").hidden = false;
+    const nameEl = $("shuffleName");
+    if (!reduceMotion.matches) {
+      const t0 = performance.now(); let delay = 50;
+      while (performance.now() - t0 < 1800) {
+        nameEl.textContent = people[rand(people.length)].name;
+        sound.tick();
+        await wait(delay); delay = Math.min(delay * 1.08, 160);
+      }
+    }
+    $("shuffleShow").hidden = true;
+
+    // 2) build balanced groups
+    const mixed = shuffle(people), plan = planGroups(mixed.length, state.size);
+    const names = shuffle(GROUP_NAMES);
+    let k = 0;
+    lastGroups = plan.map((sz, gi) => ({
+      title: `กลุ่ม${names[gi % names.length][0]}`, icon: names[gi % names.length][1], color: gi % 8,
+      members: mixed.slice(k, (k += sz)).map((s) => s.name)
+    }));
+
+    // 3) reveal one by one
+    $("groupsHead").hidden = false;
+    const grid = $("groupsGrid");
+    lastGroups.forEach((g, gi) => {
+      const li = document.createElement("li");
+      li.className = `group g-${g.color}`;
+      li.innerHTML = `<div class="group-head"><span class="gicon" aria-hidden="true"><svg><use href="#${g.icon}"/></svg></span>
+        <span>${esc(g.title)}</span><span class="gnum">${g.members.length} คน</span></div>
+        <ul>${g.members.map((m, mi) => `<li style="animation-delay:${200 + mi * 90}ms"><span class="dot" aria-hidden="true">${mi + 1}</span>${esc(m)}</li>`).join("")}</ul>`;
+      li.setAttribute("aria-label", `กลุ่มที่ ${gi + 1} ${g.title}: ${g.members.join(", ")}`);
+      grid.appendChild(li);
+    });
+    const cards = [...grid.children];
+    for (const c of cards) { c.classList.add("show"); sound.bell(); await wait(260); }
+    sound.jingle(); confetti();
+    state.busy = false; $("groupBtn").disabled = false;
+  }
+  $("groupBtn").addEventListener("click", makeGroups);
+
+  $("copyGroupsBtn").addEventListener("click", async () => {
+    const text = lastGroups.map((g, i) => `${i + 1}. ${g.title} (${g.members.length} คน)\n` + g.members.map((m, j) => `   ${j + 1}) ${m}`).join("\n")).join("\n\n");
+    try { await navigator.clipboard.writeText(text); toast("คัดลอกผลการแบ่งกลุ่มแล้ว"); }
+    catch { toast("คัดลอกไม่ได้ในเบราว์เซอร์นี้"); }
+  });
+
+  /* ======================= WORDS ======================= */
+  function wordPool() {
+    return state.words.map((w, i) => ({ ...w, i })).filter((w) => !state.cat || w.cat === state.cat);
+  }
+  function available() {
+    const pool = wordPool();
+    return $("noRepeat").checked ? pool.filter((w) => !state.used.has(w.i)) : pool;
+  }
+  function updateRemain() {
+    const pool = wordPool();
+    $("wordRemain").textContent = $("noRepeat").checked
+      ? `เหลือ ${available().length} / ${pool.length} คำ`
+      : `ทั้งหมด ${pool.length} คำ`;
+  }
+  function renderHistory() {
+    const ol = $("historyList");
+    ol.innerHTML = state.history.map((w) => `<li><span class="hw">${esc(w.word)}</span>${w.meaning ? `<span class="hm">${esc(w.meaning)}</span>` : ""}</li>`).join("");
+    $("historyEmpty").hidden = state.history.length > 0;
+    ol.scrollTop = ol.scrollHeight;
+  }
+  function showGift() {
+    const g = $("giftBtn");
+    g.className = "gift idle"; $("wordCard").hidden = true;
+  }
+
+  async function drawWord() {
+    if (state.busy) return;
+    let pool = available();
+    if (!pool.length) {
+      if (!wordPool().length) { toast("ยังไม่มีคำศัพท์"); return; }
+      toast("สุ่มครบทุกคำแล้ว! เริ่มรอบใหม่"); state.used.clear(); pool = available();
+    }
+    state.busy = true;
+    const gift = $("giftBtn");
+    $("wordCard").hidden = true; gift.className = "gift";
+    void gift.offsetWidth;
+    gift.classList.add("shake"); sound.bell();
+    await wait(700);
+    gift.classList.add("open"); sound.tada();
+    await wait(450);
+    gift.classList.add("hidden");
+
+    const w = pool[rand(pool.length)];
+    state.used.add(w.i); state.history.push(w);
+    $("wordBadge").textContent = w.cat || "";
+    $("wordText").textContent = w.word;
+    $("wordMeaning").textContent = w.meaning || "(ไม่มีความหมายในชีต)";
+    const showMeaning = $("autoMeaning").checked;
+    $("wordMeaning").hidden = !showMeaning;
+    $("meaningBtn").hidden = showMeaning || !w.meaning;
+    $("wordCard").hidden = false;
+    confetti(90);
+    renderHistory(); updateRemain();
+    state.busy = false;
+    $("nextWordBtn").focus({ preventScroll: true });
+  }
+  $("giftBtn").addEventListener("click", drawWord);
+  $("nextWordBtn").addEventListener("click", drawWord);
+  $("meaningBtn").addEventListener("click", () => { $("wordMeaning").hidden = false; $("meaningBtn").hidden = true; sound.bell(); });
+  $("noRepeat").addEventListener("change", updateRemain);
+  $("catSelect").addEventListener("change", (e) => { state.cat = e.target.value; updateRemain(); });
+  $("resetWordsBtn").addEventListener("click", () => {
+    state.used.clear(); state.history = []; renderHistory(); updateRemain(); showGift(); toast("เริ่มสุ่มคำศัพท์ใหม่");
+  });
+  document.addEventListener("keydown", (e) => {
+    if ($("panel-words").hidden || $("settingsDialog").open) return;
+    if ((e.code === "Space" || e.key === "Enter") && !/^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test(e.target.tagName)) {
+      e.preventDefault(); drawWord();
+    }
+  });
+
+  /* ======================= TOP BAR ======================= */
+  function syncSoundBtn() {
+    const b = $("soundBtn");
+    b.querySelector("use").setAttribute("href", sound.muted ? "#i-mute" : "#i-sound");
+    b.setAttribute("aria-label", sound.muted ? "เปิดเสียง" : "ปิดเสียง");
+    b.setAttribute("aria-pressed", sound.muted);
+  }
+  $("soundBtn").addEventListener("click", () => { sound.setMuted(!sound.muted); syncSoundBtn(); sound.bell(); });
+  $("fullscreenBtn").addEventListener("click", () => {
+    if (!document.fullscreenElement) document.documentElement.requestFullscreen?.();
+    else document.exitFullscreen?.();
+  });
+
+  const dlg = $("settingsDialog");
+  $("settingsBtn").addEventListener("click", () => {
+    $("sheetUrl").value = localStorage.getItem(LS.url) || "";
+    $("studentSheet").value = localStorage.getItem(LS.sSheet) || "นักเรียน";
+    $("wordSheet").value = localStorage.getItem(LS.wSheet) || "คำศัพท์";
+    $("sheetError").textContent = "";
+    dlg.showModal();
+  });
+  $("closeSettings").addEventListener("click", () => dlg.close());
+  $("settingsForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const url = $("sheetUrl").value.trim();
+    if (!url) { $("sheetError").textContent = "กรุณาวางลิงก์ Google ชีต"; $("sheetUrl").focus(); return; }
+    const ok = await loadSheet(url, $("studentSheet").value.trim() || "นักเรียน", $("wordSheet").value.trim() || "คำศัพท์");
+    if (ok) dlg.close();
+  });
+  $("useSampleBtn").addEventListener("click", () => {
+    [LS.url, LS.cache].forEach((k) => localStorage.removeItem(k));
+    setData({ students: SAMPLE_STUDENTS, words: SAMPLE_WORDS }, "ข้อมูลตัวอย่าง");
+    dlg.close(); toast("ใช้ข้อมูลตัวอย่างแล้ว");
+  });
+
+  /* ======================= INIT ======================= */
+  startSnow($("snow"));
+  syncSoundBtn();
+  setSize(+localStorage.getItem(LS.size) || 4, false);
+  showGift();
+  if (location.hash === "#words") selectTab($("tab-words"));
+
+  // A link can carry the sheet: ?sheet=<id or url>&students=<tab>&words=<tab>
+  const params = new URLSearchParams(location.search);
+  const url = params.get("sheet") || localStorage.getItem(LS.url);
+  const sName = params.get("students") || localStorage.getItem(LS.sSheet) || "นักเรียน";
+  const wName = params.get("words") || localStorage.getItem(LS.wSheet) || "คำศัพท์";
+  if (url) {
+    $("dataStatus").textContent = "กำลังโหลดจาก Google Drive...";
+    loadSheet(url, sName, wName, { silent: true });
+  } else {
+    setData({ students: SAMPLE_STUDENTS, words: SAMPLE_WORDS }, "ข้อมูลตัวอย่าง");
+  }
+})();
